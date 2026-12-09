@@ -17,12 +17,17 @@ function validateText(response) {
     return text;
 }
 
-async function responseText(messages) {
-    const response = await withOpenAIRetry(() => openai.responses.create({
+async function responseText(messages, { retry = true } = {}) {
+    const apiCall = () => openai.responses.create({
         model: MODEL,
         input: messages,
         reasoning: { effort: 'medium' }
-    }));
+    });
+
+    const response = retry
+        ? await withOpenAIRetry(apiCall)
+        : await apiCall();
+
     return validateText(response);
 }
 
@@ -31,9 +36,21 @@ async function responseText(messages) {
  * Tool definitions must be Responses-format (flat type/name/parameters/strict).
  * Handlers are async functions accepting parsed tool arguments.
  */
-async function responseJson({ messages, name, schema, tools = [], handlers = {}, forcedTool = null }) {
+async function responseJson({
+                                messages,
+                                name,
+                                schema,
+                                tools = [],
+                                handlers = {},
+                                forcedTool = null,
+                                retry = true
+                            }) {
+
+    const execute = (apiCall) =>
+        retry ? withOpenAIRetry(apiCall) : apiCall();
+
     if (!name || !schema) throw new Error('name and schema are required');
-    let response = await withOpenAIRetry(() => openai.responses.create({
+    let response = await execute(() => openai.responses.create({
         model: MODEL,
         input: messages,
         reasoning: { effort: 'medium' },
@@ -61,7 +78,7 @@ async function responseJson({ messages, name, schema, tools = [], handlers = {},
                 output: typeof result === 'string' ? result : JSON.stringify(result)
             });
         }
-        response = await withOpenAIRetry(() => openai.responses.create({
+        response = await execute(() => openai.responses.create({
             model: MODEL,
             previous_response_id: response.id,
             input: outputs,
