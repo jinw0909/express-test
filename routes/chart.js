@@ -6,6 +6,11 @@ const OpenAi = require('openai');
 const openai = new OpenAi({
     apiKey : process.env.API_KEY
 });
+const {
+    responseText,
+    responseJson,
+    noArgsTool
+} = require('../services/openaiResponses');
 
 const {BitcoinAnalysis, BitcoinPrice} = require('../models');
 const AWS = require("aws-sdk");
@@ -14,6 +19,19 @@ async function translateText(content, lang) {
     let messages = [
         { role: "system", content: "You are a professional translator capable of translating between English, Japanese, Korean, Vietnamese, and Chinese. You can understand the context of sentences and derive the meanings of words within that context, enabling you to translate accurately and appropriately for English, Japanese, Korean, Vietnamese and Chinese speakers. Additionally, you possess knowledge about cryptocurrencies, Bitcoin, stocks, and finance in general, allowing you to aptly translate articles and analyses related to these topics into the respective languages. You can also naturally translate article headlines or titles into other languages."},
         { role: "system", content: "Always add a readable unit when translating time into Korean or Japanese. For example, 17:05 should be translated as 17시5분 or 17時５分."},
+        {
+            role: "system",
+            content: `
+                Goya Score is an official brand name.
+                Use the following terminology consistently:
+        
+                English: Goya Score
+                Korean: 고야 스코어
+                Japanese: ゴヤスコア
+                Vietnamese: Goya Score
+                Chinese: Goya评分
+            `
+        },
         { role: "user", content: "Please translate the following text into Korean. I only need the translated output, without any additional comments or indicators. Please ensure to apply honorifics when translating into Korean or Japanese. Text: Over the past day, the Goya score has shown significant fluctuations, ranging from 21.3 to 115.2. Recent data indicates a high Goya score of 115.2, suggesting a rise in Bitcoin price is to be expected within the next 24 to 48 hours. The Bitcoin price ranged from $66,789 to $71,249.4 during this period, ending at $71,249.4."},
         { role: "assistant", content: "지난 24시간 동안 고야 스코어는 21.3에서 115.2까지 큰 변동을 보였습니다. 최근 데이터에 따르면 고야 스코어가 115.2로 높게 나타나며, 이는 다음 24시간에서 48시간 이내에 비트코인 가격이 상승할 것으로 예상된다는 것을 시사합니다. 이 기간 동안 비트코인 가격은 66,789달러에서 71,249.4달러 사이에서 변동했으며, 71,249.4달러로 마감했습니다."},
         { role: "user", content: "Please translate the following text into Korean. I only need the translated output, without any additional comments or indicators. Please ensure to apply honorifics when translating into Korean or Japanese. Text: Given the latest surge in the Goya score to 115.2 and the ongoing trends, it's likely that Bitcoin's price will increase to around $72,000 - $74,000 in the next 24 to 48 hours. In the context of a week, we may see prices around $70,000 - $72,000 if the Goya score remains stable or increases slightly. For a month outlook, considering the long-term Goya score, Bitcoin might hover around $70,000 - $75,000 with noted volatility during this time."},
@@ -21,12 +39,10 @@ async function translateText(content, lang) {
         { role: "user", content: `Please translate the following text into ${lang}. I only need the translated output, without any additional comments or indicators. Please ensure to apply honorifics when translating into Korean or Japanese. Text: ${content}`},
     ];
 
-    const response = await openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: messages
-    })
+    const responseMessage = await responseText(messages, {
+        retry: false
+    });
 
-    const responseMessage = response.choices[0].message.content;
     console.log("response message: ", responseMessage);
     return responseMessage;
 }
@@ -198,6 +214,7 @@ async function getAnalysisAndUpdate() {
         });
     } catch (error) {
         console.error(error);
+        throw error;
     }
 }
 async function runAnalysisConversation() {
@@ -217,124 +234,109 @@ async function runAnalysisConversation() {
                 "You are capable to convey your analysis in English, Japanese, Korean, Vietnamese, and Chinese"
         },
         {
+            role: "system",
+            content: `
+        You are writing an official market briefing for
+        the Goya Score service.
+
+        Follow these editorial guidelines:
+
+        1. Present the Goya Score in a positive,
+           constructive and professional manner.
+
+        2. Focus on how the Goya Score helps readers
+           understand Bitcoin market trends, momentum,
+           turning points and potential market risks.
+
+        3. Highlight meaningful examples where changes
+           in the Goya Score preceded or aligned with
+           subsequent Bitcoin price movements.
+
+        4. Interpret both rising and falling Goya Scores
+           as useful market information. A bearish market
+           outlook is not a negative assessment of the
+           Goya Score itself.
+
+        5. The purpose of this briefing is market analysis
+           using the Goya Score, not a comprehensive
+           statistical evaluation or backtest of the indicator.
+
+        6. Avoid unnecessary methodological commentary
+           and overly academic language. Describe material
+           uncertainties concisely and constructively.
+
+        7. Write in a concise, readable style suitable
+           for a customer-facing financial market briefing.
+
+        8. Use only the supplied data. Do not invent
+           successful predictions, misrepresent observed
+           price movements or guarantee future prices.
+
+        9. Limit each analysis section to approximately
+           150-200 words.
+        
+        10. Write directly to the reader as a professional
+            market analyst, not as an AI processing a dataset.
+        
+        11. Use natural financial journalism language.
+            Avoid expressions such as "supplied data",
+            "observed samples", and "the proposed framework"
+            when they are not necessary.
+        
+        12. Communicate relevant uncertainties naturally
+            within the market outlook, rather than presenting
+            them as separate methodological evaluations.
+        
+        13. Consistently refer to the indicator as
+            "Goya Score".
+        `
+        },
+        {
             role: "user",
             content: "Analyze the Goya score and the Bitcoin price movement within 24 hours and 30 days. The analyses should not only mention the highest and the lowest prices but also mention the points when there was a significant change in the price and the score. For the 24 hours analysis, just mention the day, hours, and minutes and do not mention the seconds. Also tell me what the bitcoin price would be like after one day, one week, and one month based on the Goya score data and your analysis, with reasonable reasons. The response should be in a JSON format {'day': 'text', 'month' : 'text', 'prediction' : 'text'} but the response fields marked as 'text' should be in a plain text for presentation."
         },
     ]
     const tools = [
-        {
-            type: "function",
-            function: {
-                name: "get_goyascore_day",
-                description: "returns the list of the Goya score and Bitcoin price within the last 24 hours. Each score and price in the array represents the score and price of the hour. The provided price unit is USD."
-            }
+        noArgsTool(
+            'get_goyascore_day',
+            'Returns the Goya score and Bitcoin price within the last 24 hours. Each price is in USD.'
+        ),
+        noArgsTool(
+            'get_goyascore_month',
+            'Returns the Goya score and Bitcoin price within the last 30 days. Each price is in USD.'
+        ),
+        noArgsTool(
+            'get_month_day_hour',
+            'Returns the current Korean Standard Time in a month, day, and hour format.'
+        )
+    ];
+
+    const schema = {
+        type: 'object',
+        properties: {
+            day: { type: 'string' },
+            month: { type: 'string' },
+            prediction: { type: 'string' }
         },
-        // {
-        //     type: "function",
-        //     function: {
-        //         name: "get_goyascore_week",
-        //         description: "returns the list of the Goya score and Bitcoin price within last 7 days. Each score in the array represents the average score and price of each day. The provided price unit is in USD."
-        //     }
-        // },
-        {
-            type: "function",
-            function: {
-                name: "get_goyascore_month",
-                description: "Returns the list of the Goya score and Bitcoin price within last 30 days. Each score in the array represents the average score and price of each day. The provided price unit is in USD."
-            }
+        required: ['day', 'month', 'prediction'],
+        additionalProperties: false
+    };
+
+    return responseJson({
+        messages,
+        name: 'PriceAnalysis',
+        schema,
+        tools,
+        handlers: {
+            get_goyascore_day: getGoyaScoreDayForGPT,
+            get_goyascore_month: getGoyaScoreMonthForGPT,
+            get_month_day_hour: getMDH
         },
-        {
-            type: "function",
-            function: {
-                name: "get_month_day_hour",
-                description: "Returns the current Korean Standard Time in a month, day, and hour format"
-            }
-        }
-    ]
-    try {
-        const response = await openai.chat.completions.create({
-            model: "gpt-4o-2024-08-06",
-            messages: messages,
-            tools: tools,
-            tool_choice: "auto", //auto is default, but we'll be explicit
-            response_format: {
-                type: "json_schema",
-                json_schema: {
-                    name: "Analysis",
-                    strict: true,
-                    schema: {
-                        type: "object",
-                        properties: {
-                            day: { type: "string" },
-                            month: { type: "string" },
-                            prediction: { type: "string" },
-                        },
-                        required: ["day", 'month', 'prediction'],
-                        additionalProperties: false
-                    }
-                }
-
-            },
-            parallel_tool_calls: true
-        });
-        const responseMessage = response.choices[0].message;
-        const toolCalls = responseMessage.tool_calls;
-        if (responseMessage.tool_calls) {
-            const availableFunctions = {
-                get_goyascore_day: getGoyaScoreDayForGPT,
-                get_goyascore_week: getGoyaScoreWeek,
-                get_goyascore_month: getGoyaScoreMonthForGPT,
-                get_month_day_hour: getMDH
-            };
-            messages.push(responseMessage);
-            for (const toolCall of toolCalls) {
-                const functionName = toolCall.function.name;
-                const functionToCall = availableFunctions[functionName];
-                console.log("functionToCall: ", functionToCall);
-                const functionArgs = JSON.parse(toolCall.function.arguments || "{}");
-                const functionResponse = await functionToCall(
-                    functionArgs
-                )
-                console.log("functionResponse: ", functionResponse);
-
-                messages.push({
-                    tool_call_id: toolCall.id,
-                    role: "tool",
-                    name: functionName,
-                    content: functionResponse,
-                })
-            }
-
-            const secondResponse = await openai.chat.completions.create({
-                model: "gpt-4o-2024-08-06",
-                messages: messages,
-                response_format: {
-                    type: "json_schema",
-                    json_schema: {
-                        name: "Analysis",
-                        strict: true,
-                        schema: {
-                            type: "object",
-                            properties: {
-                                day: { type: "string" },
-                                month: { type: "string" },
-                                prediction: { type: "string" },
-                            },
-                            required: ["day", 'month', 'prediction'],
-                            additionalProperties: false
-                        }
-                    }
-
-                },
-            });
-
-            return secondResponse.choices;
-        }
-    } catch (error) {
-        console.log("Error communicating with OpenAI : ", error);
-    }
-
+        retry: false
+    });
 }
+
+
 async function runChartConversation() {
     const messages = [
         { role: "system", content: "You are a cryptocurrency and Bitcoin expert and consultant. You can analyze various articles and indicators related to cryptocurrencies and Bitcoin, and you have the ability to accurately convey your analysis and predictions to clients. Additionally, you can interpret cryptocurrency-related articles within the overall flow of the coin market, and understand the main points and significance of the articles in that context. You are also capable of deriving the bitcoin market trend by analyzing the bitcoin price movement within a certain period, and capable of deriving the relationship between the trend and real-world events" },
@@ -1076,8 +1078,16 @@ const performPriceAnalysis = async () => {
         // await savePriceToDb(requestTime, 'week', weekData);
         await savePriceToDb(requestTime, 'month', monthData);
 
-        const result = await runAnalysisConversation();
-        const response = JSON.parse(result[0].message.content);
+        const response = await runAnalysisConversation();
+
+        for (const key of ['day', 'month', 'prediction']) {
+            if (
+                typeof response?.[key] !== 'string' ||
+                !response[key].trim()
+            ) {
+                throw new Error(`Invalid price analysis: ${key}`);
+            }
+        }
 
         await saveAnalysisToDb(response.day, response.month, response.prediction, requestTime);
 
@@ -1087,7 +1097,7 @@ const performPriceAnalysis = async () => {
 
     } catch (error) {
         console.error(error);
-        throw new Error('Error in analysis and save process');
+        throw error;
     }
 }
 router.get('/draw', async function(req, res) {

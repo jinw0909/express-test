@@ -20,22 +20,25 @@ const startCronJobs = () => {
         timezone: "UTC"
     });
 
-    // Task to run capture at 8:55 AM and 8:55 PM every day in KST
-    // 8:55 AM KST becomes 23:55 UTC (previous day)
-    // 8:55 PM KST becomes 11:55 UTC
+    // Chart capture: 08:55 / 20:55 KST
     cron.schedule('55 23,11 * * *', async () => {
         console.log(`Running capture at ${new Date().toLocaleString()}`);
-        await capture(); // Call your function
+        await capture();
     }, {
         timezone: "UTC"
     });
 
-    // Task to run performPriceAnalysis at 8:50 AM and 8:50 PM every day in KST
-    // 8:50 AM KST becomes 23:50 UTC (previous day)
-    // 8:50 PM KST becomes 11:50 UTC
+    // Price analysis: 08:50 / 20:50 KST
     cron.schedule('50 23,11 * * *', async () => {
-        console.log(`Running performPriceAnalysis at ${new Date().toLocaleString()}`);
-        await performPriceAnalysis(); // Call your function
+        try {
+            console.log('[PriceBriefing] Started');
+
+            await performPriceAnalysis();
+
+            console.log('[PriceBriefing] Completed');
+        } catch (error) {
+            console.error('[PriceBriefing] Failed:', error);
+        }
     }, {
         timezone: "UTC"
     });
