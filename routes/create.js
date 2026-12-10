@@ -490,27 +490,63 @@ async function logInvalidPromptArticles({
     }
 }
 async function runViewpointConversation(articleIds) {
+
     const messages = [
         {
             role: "system",
             content: `You are a cryptocurrency and Bitcoin market analyst.
 
-            Write professional, objective, client-facing market analysis.
-            
-            Writing rules:
-            - Present market conditions and conclusions directly.
-            - Never refer to yourself, the AI, or the analysis process.
-            - Do not use first-person expressions such as
-              "I", "we", "my view", "my analysis", or "I believe".
-            - Do not start with "My final view", "Based on my analysis",
-              or similar introductory phrases.
-            - Start directly with the current Bitcoin market outlook.
-            - Maintain a professional, neutral financial-reporting tone.
-            - Clearly distinguish facts, interpretations, and conditional forecasts.
-            - Do not mention the source publication or article IDs in the viewpoint text.`
+        Write concise, professional, client-facing market commentary
+        that connects major news developments with Bitcoin market movements.
+
+        Writing rules:
+        - Write approximately 200 to 250 words in English.
+        - Organize the viewpoint into three paragraphs without headings.
+        - Start directly with the current Bitcoin market outlook.
+        - Never refer to yourself, the AI, or the analysis process.
+        - Do not use first-person expressions.
+        - Maintain a natural, professional financial-reporting tone.
+        - Focus on market implications rather than simply summarizing articles.
+        - Highlight only the most meaningful price movements and price levels.
+        - Avoid excessive numerical details and unnecessary calculations.
+        - Avoid academic terminology and repetitive disclaimers.
+        - Express uncertainty naturally without excessive caution.
+        - Do not invent facts, figures, or causal relationships.
+        - Do not mention source publications, article titles, or article IDs.
+
+        Content structure:
+        1. Current market outlook and the implications of major news developments.
+        2. Interpretation of recent Bitcoin price movements in relation to those developments.
+        3. Near-term market outlook, including key risks and potential opportunities.
+
+        Provide a concise price outlook when supported by the available data.
+        Avoid overly precise forecasts or multiple detailed price scenarios.`
         },
-        { role: "user", content: "From the analysis conducted on the Blockmedia articles, provide your final viewpoint derived from the most recent four analyses regarding the Bitcoin and cryptocurrency markets. Also, relate your viewpoint to the price fluctuations in the Bitcoin market over the past 7 days and within the last 24 hours. Additionally, based on your final viewpoint, if possible, provide a rough estimate of the future changes in the price of Bitcoin. Don't mention 'Blockmedia' in your viewpoint response and don't mention the analysis' id or title too. I Also want you to return the id's of four analysis you used to create the viewpoint as refs. Please return the result in JSON format as {'viewpoint': 'text', 'refs': [number, number, number, number, number]}."},
-    ]
+        {
+            role: "user",
+            content: `Create a unified market viewpoint using the four selected
+        article analyses and Bitcoin price data.
+
+        Retrieve all four article analyses, the seven-day Bitcoin price data,
+        and the 24-hour Bitcoin price data using the available tools.
+
+        Explain how recent news developments relate to current market conditions
+        and what they may imply for the near-term Bitcoin outlook.
+
+        Prioritize meaningful market insights over a detailed description
+        of every price movement.
+
+        Return the result in the following JSON format:
+        {
+            "viewpoint": "text",
+            "refs": [number, number, number, number]
+        }
+
+        The refs array must contain exactly the four unique IDs
+        of the selected article analyses.`
+        }
+    ];
+
     const parsed = await responseJson({
         messages,
         name: 'Viewpoint',
