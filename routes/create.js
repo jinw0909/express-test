@@ -76,10 +76,78 @@ async function getArticlesDay(referenceTime = new Date()) {
             raw: true
         });
 
-        if (articleIds.length === 0) {
-            console.log('No articles found in briefing window');
-            return [];
+        // 기존 기사 수가 충분하면 기존 방식 유지
+        if (articleIds.length >= 4) {
+            return articleIds;
         }
+
+        const selectedIds = new Set(
+            articleIds.map(article => Number(article.id))
+        );
+
+        const pageSize = 50;
+        let offset = 0;
+
+        // 기존 Analysis가 생성된 기사로 부족한 개수 보충
+        while (articleIds.length < 4) {
+            const previousAnalyses = await Analysis.findAll({
+                where: {
+                    createdAt: {
+                        [Op.lt]: endTime
+                    }
+                },
+                attributes: ['id'],
+                order: [
+                    ['createdAt', 'DESC'],
+                    ['id', 'DESC']
+                ],
+                limit: pageSize,
+                offset,
+                raw: true
+            });
+
+            if (!previousAnalyses.length) {
+                break;
+            }
+
+            const previousArticles = await Blockmedia.findAll({
+                where: {
+                    id: {
+                        [Op.in]: previousAnalyses.map(a => a.id)
+                    },
+                    date: {
+                        [Op.lt]: startTime
+                    }
+                },
+                attributes: ['id'],
+                raw: true
+            });
+
+            const validIds = new Set(
+                previousArticles.map(a => Number(a.id))
+            );
+
+            for (const analysis of previousAnalyses) {
+                const id = Number(analysis.id);
+
+                if (!validIds.has(id) || selectedIds.has(id)) {
+                    continue;
+                }
+
+                articleIds.push({ id });
+                selectedIds.add(id);
+
+                console.log('[Fallback] Added article:', id);
+
+                if (articleIds.length >= 4) {
+                    break;
+                }
+            }
+
+            offset += pageSize;
+        }
+
+        console.log('Total available articles:', articleIds.length);
 
         return articleIds;
 
@@ -705,7 +773,33 @@ async function runCandidateConversation(articleIds) {
         { role: "system", content: "You are a cryptocurrency and Bitcoin expert and consultant. You can analyze various articles and indicators related to cryptocurrencies and Bitcoin, and you have the ability to accurately convey your analysis and predictions to clients. Additionally, you can interpret cryptocurrency-related articles within the overall flow of the coin market, and summarize the main points and significance of the articles in that context. You are also capable to compare various articles and select the candidates that tend to have more significance than others. Since you are very accurate in your work, the candidate IDs you derive always match the original article IDs exactly."},
         { role: "user", content: "Here is a list of article ids that point their original articles." },
         { role: "user", content: JSON.stringify(articleIds)},
-        { role: "user", content: "From the provided articles, select four articles that is most relevant with the movement of the cryptocurrency market and that is helpful to predict the cryptocurrency movement as candidates. Return the selected candidates in a json format as follows.  {'candidates' : [{'id': 'INT', 'summary' : 'TEXT', 'reason' : 'TEXT'}, {'id': 'INT', 'summary' : 'TEXT', 'reason' : 'TEXT'}, {'id': 'INT', 'summary' : 'TEXT', 'reason' : 'TEXT'}, {'id': 'INT', 'summary' : 'TEXT', 'reason' : 'TEXT'}].  The 'id' should be same to the id of the article that the candidate refers to. The 'summary' should be the brief summary of the provided article's content. and the 'reason' should be the reason why you selected that article as a candidate. The generated 'summary' and 'reason' should be in English." }
+        {
+            role: "user",
+            content: `From the provided articles, select the four distinct
+                        articles that are most relevant to cryptocurrency market movements
+                        and most helpful in predicting market trends.
+
+                        If at least four articles are provided, select exactly four.
+                        If fewer than four articles are provided, select all of them.
+
+                        Return the selected candidates in the following JSON format:
+
+                        {
+                            "candidates": [
+                                {
+                                    "id": "INT",
+                                    "summary": "TEXT",
+                                    "reason": "TEXT"
+                                }
+                            ]
+                        }
+
+                        - Each ID must exactly match an original article ID.
+                        - Do not include duplicate IDs.
+                        - The summary must accurately reflect the original article.
+                        - The reason must explain why the article was selected.
+                        - Both the summary and reason must be written in English.`
+        }
     ];
     const parsed = await responseJson({
         messages,
@@ -725,7 +819,36 @@ async function runVerifyConversation(candidates) {
         { role: "user", content: "I will provide you the list of the candidates"},
         { role: "user", content: JSON.stringify(candidates)},
         // { role: "user", content: "The provided candidate's id point to its original article. The 'summary' is the summary of the article that it refers to. The 'reason' is why the article was selected as a candidate. Using the id of the provided candidate, look up the original article that it points to and check if the summary of the article is correctly made. If the summary is not correct, then drop that candidate from the provided list. After checking all the candidates in the list, return the list that dropped the candidates whose summary was not correct. Return the list in a json format as follows. {'candidates' : [{'id': 'INT', 'summary' : 'TEXT', 'reason' : 'TEXT'}, ...] The length of the list depends on how many candidates were dropped from the initially provided list." },
-        { role: "user", content: "The provided candidate's id point to its original article. The 'summary' is the summary of the article that it refers to. The 'reason' is why the article was selected as a candidate. Using the id of the provided candidate, look up the original article that it points to and check if the summary of the article is correctly made. Unless the provided list has only a single element, drop one candidate element from the list that you think is the least relevant to the cryptocurrency market trend and return the rest in the next json format. {'candidates' : [{'id': 'INT', 'summary' : 'TEXT', 'reason' : 'TEXT'}, ...]}"}
+        {
+            role: "user",
+            content: `For each provided candidate, retrieve its original
+                    article using the candidate ID.
+
+                    Verify that the summary and reason are factually consistent
+                    with the original article.
+
+                    - Retain candidates whose summaries are accurate.
+                    - Correct inaccurate facts, figures, or unsupported claims.
+                    - Rewrite the summary if necessary based on the original article.
+                    - Do not remove candidates merely because they are less relevant
+                      than other candidates.
+                    - Exclude a candidate only if its original article cannot be
+                      retrieved or its content cannot be reliably verified.
+                    - Preserve the original candidate IDs.
+                    - Return summaries and reasons in English.
+                    - Never introduce candidates that were not provided.
+
+                    Return the result in the following JSON format:
+                    {
+                        "candidates": [
+                            {
+                                "id": "INT",
+                                "summary": "TEXT",
+                                "reason": "TEXT"
+                            }
+                        ]
+                    }`
+        }
     ];
     const parsed = await responseJson({
         messages,
@@ -758,7 +881,7 @@ async function runCreateConversation(candidates) {
     //Step 1 : send the conversation and available functions to the model
     const messages = [
         { role: "system", content: "You are a cryptocurrency and Bitcoin expert and consultant. You can analyze various articles and indicators related to cryptocurrencies and Bitcoin, and you have the ability to accurately convey your analysis and predictions to clients. Additionally, you can interpret cryptocurrency-related articles within the overall flow of the coin market, and understand the main points and significance of the articles in that context."},
-        { role: "user", content: "Here is a list of four final candidates that are selected from articles published within 12 hours: "},
+        { role: "user", content: "Here is a list of four final candidates selected for the current briefing: "},
         { role: "user", content: JSON.stringify(candidates)},
         { role: "user", content: `
             For each final candidate, create two fields: "summary" and "analysis".
@@ -862,78 +985,98 @@ async function runCreateConversation(candidates) {
 //         }
 //     }
 // }
-async function recurseFinals(candidates, limit = 4, results = []) {
-    console.log("recurseFinals() candidates:", candidates.length, "limit:", limit);
+async function recurseFinals(candidates, limit = 4) {
+    const results = [];
 
-    // 🔹 1. 기본 종료 조건: 더 볼 후보가 없거나 채워야 할 개수가 없으면 종료
-    if (!candidates || candidates.length === 0 || limit <= 0) {
-        console.log("Base case: no candidates or limit <= 0, return results");
-        return results;
-    }
+    let remainingCandidates = [
+        ...new Map(
+            candidates.map(c => [Number(c.id), c])
+        ).values()
+    ];
 
-    const finalists = [];
+    while (
+        remainingCandidates.length > 0 &&
+        results.length < limit
+        ) {
+        const remainingLimit = limit - results.length;
 
-    // Process summaries in batches of 12
-    for (let i = 0; i < candidates.length; i += 12) {
-        const batch = candidates.slice(i, i + 12);
-        const finals = await runFinalConversation(batch, limit);
-        finalists.push(...finals);
-    }
-
-    // 🔹 2. runFinalConversation이 아무것도 못 뽑아냈다면 더 진행해봐야 의미 없음
-    if (!finalists.length) {
-        console.log("No finalists produced, stopping recursion.");
-        return results;
-    }
-
-    // 🔹 3. finalists가 너무 많으면 다시 finalists만 대상으로 줄이는 단계
-    if (finalists.length > 4) {
-        // 여기서도 limit / results 그대로 넘겨야 논리가 유지됨
-        return await recurseFinals(finalists, limit, results);
-    }
-
-    // finalists가 4 이하인 경우 → 검증 단계
-    const verified = await runVerifyConversation(finalists);
-    console.log("limit:", limit, "verified.length:", verified.length);
-
-    // 🔹 4. verified가 0이면 더 이상 진전이 없으니 종료
-    if (!verified || verified.length === 0) {
-        console.log("No verified finalists, stopping recursion.");
-        return results;
-    }
-
-    // 현재까지 결과에 verified 추가
-    results.push(...verified);
-
-    // 🔹 5. 원하는 개수(limit)만큼 이미 모았다면 종료
-    if (results.length >= limit) {
-        // 필요하면 slice(limit)도 가능
-        return results;
-    }
-
-    // 🔹 6. 아직 더 필요하면, 이번에 뽑힌 verified를 제외하고 남은 candidates로 재귀
-    const remainingLimit = limit - results.length;
-    const verifiedIds = new Set(verified.map(v => v.id));
-
-    const filteredCandidates = candidates.filter(
-        candidate => !verifiedIds.has(candidate.id)
-    );
-
-    // 🔹 7. 필터링했더니 더 이상 남은 후보가 없으면 종료
-    if (!filteredCandidates.length) {
-        console.log("No remaining candidates after filtering, return results.");
-        return results;
-    }
-
-    // 🔹 8. 혹시라도 줄어들지 않았다면(논리 오류 or 검증이 항상 실패하는 상황) 무한루프 방지
-    if (filteredCandidates.length === candidates.length) {
-        console.warn(
-            "Filtered candidates did not shrink; stopping recursion to avoid infinite loop."
+        console.log(
+            'Remaining candidates:', remainingCandidates.length,
+            'Remaining limit:', remainingLimit
         );
-        return results;
+
+        let finalists = remainingCandidates;
+
+        // 후보가 필요한 개수보다 많으면 배치별로 압축
+        while (finalists.length > remainingLimit) {
+            const selected = [];
+
+            for (let i = 0; i < finalists.length; i += 12) {
+                const batch = finalists.slice(i, i + 12);
+
+                const count = Math.min(
+                    batch.length,
+                    remainingLimit
+                );
+
+                const finals = await runFinalConversation(
+                    batch,
+                    count
+                );
+
+                const batchIds = new Set(
+                    batch.map(c => Number(c.id))
+                );
+
+                if (
+                    !Array.isArray(finals) ||
+                    finals.length > count ||
+                    finals.some(c => !batchIds.has(Number(c.id))) ||
+                    new Set(finals.map(c => Number(c.id))).size
+                    !== finals.length
+                ) {
+                    throw new Error('Invalid final selection');
+                }
+
+                selected.push(...finals);
+            }
+
+            if (selected.length >= finalists.length) {
+                throw new Error('Final selection did not shrink');
+            }
+
+            finalists = selected;
+        }
+
+        if (finalists.length === 0) {
+            break;
+        }
+
+        // 원문과 요약 일치 여부 검증 및 수정
+        const verified = await runVerifyConversation(finalists);
+
+        const finalistIds = new Set(
+            finalists.map(c => Number(c.id))
+        );
+
+        if (
+            !Array.isArray(verified) ||
+            verified.some(c => !finalistIds.has(Number(c.id))) ||
+            new Set(verified.map(c => Number(c.id))).size
+            !== verified.length
+        ) {
+            throw new Error('Invalid verified candidates');
+        }
+
+        results.push(...verified);
+
+        // 검증을 시도한 후보는 재시도 대상에서 모두 제외
+        remainingCandidates = remainingCandidates.filter(
+            c => !finalistIds.has(Number(c.id))
+        );
     }
 
-    return await recurseFinals(filteredCandidates, remainingLimit, results);
+    return results;
 }
 
 async function getAllViewpointWithAnalysisIds() {

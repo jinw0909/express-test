@@ -29,19 +29,25 @@ const startCronJobs = () => {
     });
 
     // Price analysis: 08:50 / 20:50 KST
-    cron.schedule('50 23,11 * * *', async () => {
-        try {
-            console.log('[PriceBriefing] Started');
+    if (process.env.PRICE_BRIEFING_ENABLED !== 'false') {
+        cron.schedule('50 23,11 * * *', async () => {
+            try {
+                console.log('[PriceBriefing] Started');
 
-            await performPriceAnalysis();
+                await performPriceAnalysis();
 
-            console.log('[PriceBriefing] Completed');
-        } catch (error) {
-            console.error('[PriceBriefing] Failed:', error);
-        }
-    }, {
-        timezone: "UTC"
-    });
+                console.log('[PriceBriefing] Completed');
+            } catch (error) {
+                console.error('[PriceBriefing] Failed:', error);
+            }
+        }, {
+            timezone: "UTC"
+        });
+
+        console.log('[PriceBriefing] Scheduler enabled');
+    } else {
+        console.log('[PriceBriefing] Scheduler disabled');
+    }
 
 
     cron.schedule('0 17,20,23,2,5,8,11,14 * * *', async () => {
